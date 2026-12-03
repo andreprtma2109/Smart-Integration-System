@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Smart BIPV EMS Dashboard</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1b1f24;--mu:#5d6773;--bd:#dde1e6;--pv:#d98a00;--ld:#3b6fd4;--gr:#c0392b;--bt:#2e9e6a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14171b;--card:#1d2127;--tx:#e8ebef;--mu:#98a2ae;--bd:#2d333b;--pv:#f0a62b;--ld:#6c9bff;--gr:#ff7a6b;--bt:#4fcf93;color-scheme:dark}}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:auto;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;padding:16px;max-width:1000px}
+h1{font-size:20px;margin:0 0 2px}h2{font-size:16px;margin:0 0 8px}
+.sub{color:var(--mu);margin:0 0 12px;font-size:13px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+label{display:block;font-size:12px;color:var(--mu)}
+input[type=range]{width:100%}
+.kpi b{display:block;font-size:19px}.kpi span{font-size:12px;color:var(--mu)}
+canvas{width:100%;height:220px;display:block}
+.lg{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--mu);margin-top:4px}
+.lg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
+pre{background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:10px;overflow-x:auto;font-size:12px;margin:8px 0 0}
+.mode{font-weight:600;color:var(--bt)}.alert{color:var(--gr);font-weight:600}
+ol,ul{margin:6px 0 6px 18px;padding:0}li{margin:3px 0}
+.chk{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--tx)}
+</style></head><body>
+<h1>Smart BIPV Integration: EMS &amp; IoT Monitoring Dashboard</h1>
+<p class="sub">Informatics Group · Building demand 71.8 kWh/day, irradiation 4.5 kWh/m²/day, 400 Wp modules (from the course material). 24-hour simulation in 15-minute steps.</p>
+
+<div class="card"><h2>PV sizing (from the course)</h2>
+<p class="sub" style="margin:0">71.8 ÷ 4.5 ≈ 16 kWp → with 15–25% losses: 18.4–20 kWp → 45–50 modules. Use the sliders to test this range.</p>
+<div class="grid" style="margin-top:8px">
+<div><label>PV capacity: <b id="vk"></b> kWp (<b id="vm"></b> modules)</label><input id="kwp" type="range" min="14" max="22" step="0.4" value="18"></div>
+<div><label>System loss factor: <b id="vl"></b>%</label><input id="ls" type="range" min="15" max="25" step="1" value="15"></div>
+<div><label>BIPV orientation factor: <b id="vo"></b>%</label><input id="ori" type="range" min="70" max="100" step="5" value="90"></div>
+<div><label>Battery: <b id="vb"></b> kWh</label><input id="bat" type="range" min="0" max="60" step="5" value="30"></div>
+<div><label>Extra cloud loss: <b id="vc"></b>%</label><input id="cl" type="range" min="0" max="60" step="5" value="0"></div>
+</div>
+<div class="grid" style="margin-top:8px">
+<label class="chk"><input id="mg" type="checkbox" checked> Smart load control (shift 3 kW water heater)</label>
+<label class="chk"><input id="ft" type="checkbox"> Simulate dirty/faulty BIPV string (−15%)</label>
+</div></div>
+
+<div class="card"><div class="grid" id="kpis"></div></div>
+
+<div class="card"><h2>Power flows (kW)</h2><canvas id="c1"></canvas>
+<div class="lg"><span><i style="background:var(--pv)"></i>BIPV output</span><span><i style="background:var(--ld)"></i>Total load</span><span><i style="background:var(--gr)"></i>Grid (+import / −export)</span><span><i style="background:var(--bt)"></i>Battery (+charge / −discharge)</span></div></div>
+
+<div class="card"><h2>Battery state of charge (%) and tariff</h2><canvas id="c2" style="height:150px"></canvas>
+<div class="lg"><span>Shaded: peak tariff 17:00–22:00 · off-peak 22:00–06:00</span></div></div>
+
+<div class="card"><h2>Live IoT telemetry (scrub time)</h2>
+<label>Time: <b id="tt"></b></label><input id="ts" type="range" min="0" max="95" value="52">
+<p>EMS decision: <span class="mode" id="md"></span><br>Maintenance status: <span id="al"></span></p>
+<pre id="js"></pre></div>
+
+<div class="card"><h2>Monitoring system design (IoT)</h2>
+<ul>
+<li><b>Sensors:</b> irradiance, ambient and module back-surface temperature, DC/AC power (inverter), battery BMS (SOC, voltage, temperature), smart meter (import/export), relay status of controllable loads.</li>
+<li><b>Gateway:</b> ESP32 or Raspberry Pi reads sensors every 5–15 s (Modbus/RS485) and publishes JSON over MQTT to <code>site/bipv1/telemetry</code>. Commands return on <code>site/bipv1/cmd</code>.</li>
+<li><b>Backend:</b> MQTT broker → EMS service → InfluxDB → Grafana or this dashboard. Alerts via email or Telegram.</li>
+<li><b>Predictive maintenance:</b> the performance ratio PR = P<sub>ac</sub> / (P<sub>STC</sub> × G/1000) is compared with the expected PR for the same irradiance and temperature. If PR falls below 90% of expected for several hours, the system flags soiling, shading or a string fault. High module temperature (&gt;65 °C) is also flagged, since BIPV is poorly ventilated.</li>
+<li><b>Fail-safe:</b> if the EMS or network fails, the inverter and battery revert to local self-consumption and loads follow their own schedule.</li>
+</ul></div>
+
+<div class="card"><h2>EMS control logic (every 15-minute step)</h2>
+<ol>
+<li><b>Measure:</b> BIPV power, base load, remaining heater energy (9 kWh/day), battery SOC, tariff band, PR.</li>
+<li><b>Serve the base load from BIPV first</b> (self-consumption has the highest value).</li>
+<li><b>Load control:</b> if BIPV surplus exists, switch the 3 kW heater on up to the surplus. If energy is still owed at 22:00, run it on off-peak grid power. Never run it in the peak band.</li>
+<li><b>Surplus left:</b> charge the battery (0.5C, SOC ≤ 95%). When full, export.</li>
+<li><b>Deficit:</b> discharge the battery when SOC &gt; 15% and the tariff is mid or peak (peak shaving). Off-peak, hold the battery in reserve and import.</li>
+<li><b>Safety and maintenance:</b> SOC, power and temperature limits override all rules. Publish the state, evaluate PR alerts, repeat.</li>
+</ol></div>
+
+<div class="card"><h2>Assumptions</h2>
+<p class="sub" style="margin:0">Load profile is synthetic but scaled to exactly 71.8 kWh/day (62.8 kWh base + 9 kWh heater). Yield = kWp × 4.5 h ÷ (1 + loss) × orientation × temperature derate (−0.4%/°C above 25 °C). Tariff: $0.08 off-peak, $0.12 mid (the course price), $0.18 peak, $0.06 export. Economics follow the course case scaled to this system: net investment = $2.67 per annual kWh (8,000 ÷ 3,000) plus $300/kWh battery, 20-year life, 5% discount rate (assumed). Annual figures are the simulated day × 365.</p></div>
+
+<script>
+const $=id=>document.getElementById(id);
+const g=(h,m,s)=>Math.exp(-((h-m)**2)/(2*s*s));
+const price=h=>(h>=17&&h<22)?0.18:((h>=22||h<6)?0.08:0.12);
+const EXP=0.06,DT=0.25,N=96,PSH=4.5;
+const sh=h=>(h>6&&h<18)?Math.pow(Math.sin(Math.PI*(h-6)/12),1.3):0;
+let S=0,RW=0;for(let i=0;i<N;i++){S+=sh(i*DT)*DT;RW+=(0.3+g(i*DT,13,3.5)+0.35*g(i*DT,19,2))*DT}
+const LK=62.8/RW;
+function sim(p){
+  const cap=p.batt,maxP=cap/2,eff=0.95,smin=cap*0.15,smax=cap*0.95;
+  let soc=cap*0.3,rem=9,cost=0,imp=0,exp=0,pvT=0,ldT=0,alerts=0;
+  const o={pv:[],ld:[],gr:[],bt:[],soc:[],md:[],bs:[],df:[],irr:[],tm:[],pr:[],al:[]};
+  for(let i=0;i<N;i++){
+    const h=i*DT,s=sh(h);
+    const cf=1-p.cloud*(0.5+0.5*Math.sin(h*3.1));
+    const irr=1000*s*cf,tam=27+5*Math.sin(Math.PI*(h-9)/12),tm=tam+30*irr/1000;
+    const der=1-0.004*Math.max(0,tm-25);
+    const pvH=p.kwp*p.ori*(PSH/(1+p.loss))*s/S*cf*der;
+    const pv=pvH*(p.fault?0.85:1);
+    const base=LK*(0.3+g(h,13,3.5)+0.35*g(h,19,2));
+    let df=0;const sur=pv-base;
+    if(p.managed){
+      if(rem>0&&sur>0.3)df=Math.min(3,sur,rem/DT);
+      else if(rem>0&&h>=22)df=Math.min(3,rem/DT);
+    }else if(rem>0&&h>=18&&h<21)df=Math.min(3,rem/DT);
+    rem-=df*DT;
+    const load=base+df,net=pv-load;let bt=0,gr=0,md='';
+    if(net>=0){
+      bt=Math.min(net,maxP,(smax-soc)/(DT*eff));
+      soc+=bt*DT*eff;gr=-(net-bt);
+      md=net<0.05?'Balanced':(bt>0.05?'Surplus → charging battery':'Battery full → exporting');
+      if(df>0)md='Surplus → heater ON'+(bt>0.05?' + charging battery':'');
+    }else{
+      const d=-net,can=(h>=6&&h<22)&&soc>smin;
+      const pd=can?Math.min(d,maxP,(soc-smin)*eff/DT):0;
+      soc-=pd*DT/eff;bt=-pd;gr=d-pd;
+      md=pd>0.05?'Deficit → discharging battery':(pv>0.05?'BIPV + grid supply load':'Grid supplies load');
+      if(df>0&&pv<0.5)md+=' (heater off-peak catch-up)';
+    }
+    cost+=(gr>0?gr*price(h):gr*EXP)*DT;
+    if(gr>0)imp+=gr*DT;else exp-=gr*DT;
+    pvT+=pv*DT;ldT+=load*DT;
+    const pr=irr>100?pv/(p.kwp*irr/1000):0,prE=irr>100?pvH/(p.kwp*irr/1000):0;
+    let al='OK';
+    if(irr>100&&pr<0.9*prE)al='ALERT: PR low (soiling/fault)';
+    else if(tm>65)al='WARNING: module temperature high';
+    if(al!=='OK')alerts++;
+    o.pv.push(pv);o.ld.push(load);o.gr.push(gr);o.bt.push(bt);o.soc.push(cap?soc/cap*100:0);o.md.push(md);o.bs.push(base);o.df.push(df);o.irr.push(irr);o.tm.push(tm);o.pr.push(pr);o.al.push(al);
+  }
+  Object.assign(o,{cost,imp,exp,pvT,ldT,alerts});return o;
+}
+function col(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim()}
+function draw(cv,series,mn,mx,bands,cur){
+  const r=cv.getBoundingClientRect(),d=window.devicePixelRatio||1;
+  cv.width=r.width*d;cv.height=r.height*d;
+  const x=cv.getContext('2d');x.scale(d,d);
+  const W=r.width,H=r.height,L=34,B=18,T=6,pw=W-L-4,ph=H-B-T;
+  const X=h=>L+h/24*pw,Y=v=>T+(1-(v-mn)/(mx-mn))*ph;
+  x.strokeStyle=col('--bd');x.font='10px system-ui';
+  bands.forEach(b=>{x.fillStyle=b[2];x.fillRect(X(b[0]),T,X(b[1])-X(b[0]),ph)});
+  x.fillStyle=col('--mu');
+  const st=(mx-mn)/4;
+  for(let k=0;k<=4;k++){const v=mn+k*st;x.beginPath();x.moveTo(L,Y(v));x.lineTo(W-4,Y(v));x.stroke();x.fillText(v.toFixed(0),2,Y(v)+3)}
+  for(let h=0;h<=24;h+=4)x.fillText(String(h).padStart(2,'0')+':00',X(h)-12,H-4);
+  series.forEach(s=>{x.strokeStyle=col(s.c);x.lineWidth=2;x.beginPath();
+    s.d.forEach((v,i)=>{const px=X(i*DT),py=Y(v);i?x.lineTo(px,py):x.moveTo(px,py)});x.stroke()});
+  x.strokeStyle=col('--mu');x.setLineDash([4,3]);x.beginPath();x.moveTo(X(cur*DT),T);x.lineTo(X(cur*DT),T+ph);x.stroke();x.setLineDash([]);
+}
+let R,B0;
+function run(){
+  const p={kwp:+$('kwp').value,batt:+$('bat').value,cloud:+$('cl').value/100,managed:$('mg').checked,loss:+$('ls').value/100,ori:+$('ori').value/100,fault:$('ft').checked};
+  $('vk').textContent=p.kwp.toFixed(1);$('vm').textContent=Math.round(p.kwp*1000/400);$('vb').textContent=p.batt;
+  $('vc').textContent=Math.round(p.cloud*100);$('vl').textContent=Math.round(p.loss*100);$('vo').textContent=Math.round(p.ori*100);
+  R=sim(p);B0=sim({kwp:0,batt:0,cloud:0,managed:false,loss:0,ori:1,fault:false});
+  const sc=R.pvT?(R.pvT-R.exp)/R.pvT*100:0,ss=(1-R.imp/R.ldT)*100,svD=B0.cost-R.cost,sv=svD*365;
+  const annE=R.pvT*365,inv=8000/3000*annE+300*p.batt,lcoe=inv/(annE*20),pb=sv>0?inv/sv:Infinity;
+  const npv=-inv+sv*((1-Math.pow(1.05,-20))/0.05);
+  const k=[['Daily load',R.ldT.toFixed(1)+' kWh'],['BIPV energy',R.pvT.toFixed(1)+' kWh/day'],['Self-consumption',sc.toFixed(0)+'%'],['Self-sufficiency',ss.toFixed(0)+'%'],['Grid import',R.imp.toFixed(1)+' kWh'],['Export',R.exp.toFixed(1)+' kWh'],['Daily bill','$'+R.cost.toFixed(2)],['Saving vs no PV','$'+svD.toFixed(2)+'/day'],['Net investment','$'+Math.round(inv).toLocaleString()],['LCOE','$'+lcoe.toFixed(3)+'/kWh'],['Payback',isFinite(pb)?pb.toFixed(1)+' years':'n/a'],['NPV (20 y, 5%)',(npv<0?'−$':'$')+Math.abs(Math.round(npv)).toLocaleString()],['Alert steps',R.alerts+' / 96']];
+  $('kpis').innerHTML=k.map(a=>`<div class="kpi"><b>${a[1]}</b><span>${a[0]}</span></div>`).join('');
+  paint();
+}
+function paint(){
+  const cur=+$('ts').value;
+  const m=Math.ceil(Math.max(6,...R.pv,...R.ld,...R.gr.map(Math.abs),...R.bt.map(Math.abs))/5)*5;
+  draw($('c1'),[{d:R.pv,c:'--pv'},{d:R.ld,c:'--ld'},{d:R.gr,c:'--gr'},{d:R.bt,c:'--bt'}],-m,m,[],cur);
+  draw($('c2'),[{d:R.soc,c:'--bt'}],0,100,[[17,22,'rgba(192,57,43,.12)'],[22,24,'rgba(59,111,212,.10)'],[0,6,'rgba(59,111,212,.10)']],cur);
+  const h=cur*DT,hh=String(Math.floor(h)).padStart(2,'0'),mm=String(Math.round((h%1)*60)).padStart(2,'0');
+  $('tt').textContent=hh+':'+mm;$('md').textContent=R.md[cur];
+  const a=$('al');a.textContent=R.al[cur];a.className=R.al[cur]==='OK'?'':'alert';
+  const f=v=>+v.toFixed(2);
+  $('js').textContent=JSON.stringify({ts:hh+':'+mm,irradiance_wm2:Math.round(R.irr[cur]),module_temp_c:f(R.tm[cur]),bipv_kw:f(R.pv[cur]),performance_ratio:f(R.pr[cur]),load_base_kw:f(R.bs[cur]),heater_kw:f(R.df[cur]),battery_kw:f(R.bt[cur]),soc_pct:f(R.soc[cur]),grid_kw:f(R.gr[cur]),tariff_per_kwh:price(h),ems_mode:R.md[cur],maintenance:R.al[cur]},null,2);
+}
+['kwp','bat','cl','mg','ls','ori','ft'].forEach(i=>$(i).addEventListener('input',run));
+$('ts').addEventListener('input',paint);
+addEventListener('resize',paint);
+run();
+</script></body></html>
